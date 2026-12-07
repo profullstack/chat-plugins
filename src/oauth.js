@@ -60,6 +60,35 @@ function requireAuth(server) {
 }
 
 /**
+ * The client ID metadata document an app serves at `url` (which is then its client_id) so a
+ * sign-in server that reads such documents can sign people in without registering the app.
+ * Serve it as application/json at exactly `url`, on the same host as the redirect URIs.
+ * @param {{ url: string, redirectUris: string[], clientName?: string, clientUri?: string, logoUri?: string, scope?: string }} o
+ */
+export function clientMetadataDocument(o) {
+  const id = new URL(String(o?.url || ""));
+  if (id.protocol !== "https:" || id.pathname === "/" || id.hash || id.username || id.password) {
+    throw new PluginError("A client metadata URL is https with a path and no fragment or credentials", { code: "bad_request" });
+  }
+  const redirects = (o.redirectUris || []).map(String);
+  if (!redirects.length) throw new PluginError("redirectUris is required", { code: "bad_request" });
+  for (const r of redirects) {
+    if (new URL(r).host !== id.host) throw new PluginError(`redirect URI ${r} is not on ${id.host}`, { code: "bad_request" });
+  }
+  return {
+    client_id: id.toString(),
+    client_name: o.clientName || "Chat plugins",
+    ...(o.clientUri ? { client_uri: o.clientUri } : {}),
+    ...(o.logoUri ? { logo_uri: o.logoUri } : {}),
+    redirect_uris: redirects,
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+    ...(o.scope ? { scope: o.scope } : {}),
+  };
+}
+
+/**
  * Register (or reuse) a public client and build the authorize URL.
  * @param {import("../index.js").StartAuthOptions} opts
  * @returns {Promise<{ authorizeUrl: string, pending: import("../index.js").PendingAuth }>}
@@ -75,8 +104,19 @@ export async function startAuth(opts) {
   /** @type {any} */
   let client = await store.getClient(key);
   if (!client?.client_id) {
+    // The app's own client ID metadata document (an https URL it serves, used as the client_id),
+    // for a sign-in server that says it reads them. Dynamic registration stays first because it
+    // is what every plugin so far uses; the document is the way in when there is no registration
+    // endpoint or the server turns the registration down (Mozart registers only loopback and a
+    // few known hosts, but takes a document whose redirect is on the document's own host).
+    const viaDocument =
+      opts.clientMetadataUrl && auth.client_id_metadata_document_supported
+        ? { client_id: String(opts.clientMetadataUrl), metadata_document: true }
+        : null;
     if (opts.clientId) {
       client = { client_id: opts.clientId };
+    } else if (viaDocument && !auth.registration_endpoint) {
+      client = viaDocument;
     } else if (auth.registration_endpoint) {
       const body = {
         client_name: clientName,
@@ -88,17 +128,29 @@ export async function startAuth(opts) {
         ...(opts.logoUri ? { logo_uri: opts.logoUri } : {}),
         ...(auth.scopes?.length ? { scope: auth.scopes.join(" ") } : {}),
       };
-      const reg = await fetchJson(
-        auth.registration_endpoint,
-        { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) },
-        { timeoutMs: 15_000, ...opts },
-      );
-      if (!reg.client_id) throw new PluginError("Client registration returned no client_id", { code: "registration_failed" });
-      client = {
-        client_id: String(reg.client_id),
-        ...(reg.client_secret ? { client_secret: String(reg.client_secret) } : {}),
-        registered_at: Date.now(),
-      };
+      /** @type {any} */
+      let reg = null;
+      try {
+        reg = await fetchJson(
+          auth.registration_endpoint,
+          { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) },
+          { timeoutMs: 15_000, ...opts },
+        );
+      } catch (err) {
+        const e = /** @type {any} */ (err);
+        const refused = e?.code === "http_error" && [400, 401, 403].includes(e.status);
+        if (!viaDocument || !refused) throw err;
+      }
+      if (reg) {
+        if (!reg.client_id) throw new PluginError("Client registration returned no client_id", { code: "registration_failed" });
+        client = {
+          client_id: String(reg.client_id),
+          ...(reg.client_secret ? { client_secret: String(reg.client_secret) } : {}),
+          registered_at: Date.now(),
+        };
+      } else {
+        client = viaDocument;
+      }
     } else {
       throw new PluginError(
         "This plugin's sign-in server does not allow automatic registration (no registration_endpoint)",

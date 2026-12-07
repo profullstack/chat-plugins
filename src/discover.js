@@ -161,6 +161,7 @@ export async function discover(url, opts = {}) {
         token_endpoint: String(meta.token_endpoint),
         ...(meta.registration_endpoint ? { registration_endpoint: String(meta.registration_endpoint) } : {}),
         ...(scopes && scopes.length ? { scopes } : {}),
+        ...(meta.client_id_metadata_document_supported === true ? { client_id_metadata_document_supported: true } : {}),
         resource: String(prm?.resource || serverUrl),
         required,
       };

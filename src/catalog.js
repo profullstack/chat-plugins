@@ -30,6 +30,17 @@ export const CATALOG = Object.freeze([
     icon: "https://cheapestwayz.com/favicon.svg",
     default: true,
   }),
+  // Not on by default: a person adds it and signs in with their own Mozart account (OAuth 2.1,
+  // DCR + PKCE; the server refuses API keys). POLICIES.mozart holds every tool that spends
+  // credits or changes the library for an approval.
+  Object.freeze({
+    slug: "mozart",
+    name: "Mozart (AI music)",
+    url: "https://api.mozartai.com/mcp",
+    description:
+      "Make music in chat with your Mozart account: songs, covers, stems, MIDI, masters, lyrics and cover art, plus your library and credit balance. Anything that spends Mozart credits or changes your library asks you first. Sign in with your Mozart account.",
+    homepage: "https://mozartai.com",
+  }),
 ]);
 
 /**

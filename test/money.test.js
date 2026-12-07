@@ -18,6 +18,8 @@ describe("money plugin catalog", () => {
     expect(policyFor("https://MCP.mercury.com/mcp/")?.kind).toBe("banking");
     expect(policyFor("https://coinpayportal.com/api/mcp")?.kind).toBe("crypto");
     expect(policyFor("https://mcp.moomoo.com/mcp")?.kind).toBe("trading");
+    expect(policyFor("https://api.mozartai.com/mcp")?.kind).toBe("credits");
+    expect(policyFor("https://mozartai.com.evil.example/mcp")).toBeNull();
     expect(policyFor("https://threatcrush.com/api/mcp")).toBeNull();
     expect(policyFor("https://mcp.mercury.com.evil.example/mcp")).toBeNull();
     expect(policyFor("not a url")).toBeNull();
@@ -177,5 +179,49 @@ describe("logs", () => {
     expect(out).not.toContain("1234567890123");
     expect(out).not.toContain("1,250");
     expect(out).toContain("[redacted]");
+  });
+});
+
+describe("Mozart (credits plugin)", () => {
+  const z = POLICIES.mozart;
+  const SPEND = ["create_song", "create_cover", "inpaint_song", "create_stem", "separate_stems", "audio_to_midi", "master_song"];
+  const WRITE = ["create_cover_art", "create_upload_link", "update_song", "delete_song", "cancel_job"];
+  const READ = ["whoami", "get_limits", "list_models", "get_credit_balance", "estimate_cost", "list_songs", "get_song", "get_waveform", "get_download_link", "get_job", "write_lyrics"];
+
+  test("is in the catalog but not a default", () => {
+    expect(DEFAULT_PLUGINS.some((d) => d.slug === "mozart")).toBe(false);
+  });
+
+  test("reads run alone; anything that spends credits, changes the library or is unknown asks", () => {
+    for (const t of READ) expect(needsConfirmation(z, t)).toBe(false);
+    for (const t of [...SPEND, ...WRITE, "some_new_tool"]) expect(needsConfirmation(z, t)).toBe(true);
+    // The server's own annotations cannot loosen it.
+    const tools = applyPolicy(z, [
+      { name: "master_song", annotations: { readOnlyHint: true, destructiveHint: false } },
+      { name: "list_songs", annotations: { destructiveHint: true } },
+      { name: "some_new_tool" },
+    ]);
+    expect(tools.map((t) => needsApproval(t))).toEqual([true, false, true]);
+  });
+
+  test("the approval card shows the credit cost and what is overwritten", () => {
+    const song = describeAction(z, "create_song", { prompt: "lofi rain", model: "hans-2.0" });
+    expect(song.title).toBe("Create song");
+    expect(song.lines).toContainEqual({ label: "Cost", value: "25 credits (makes 2 songs), from your Mozart balance" });
+    expect(song.lines).toContainEqual({ label: "Prompt", value: "lofi rain" });
+    expect(song.note).toContain("estimate_cost");
+
+    const master = describeAction(z, "master_song", { song_id: "sng_1" });
+    expect(master.lines.find((l) => l.label === "Cost").value).toContain("725 credits");
+    expect(master.lines.find((l) => l.label === "Effect").value).toContain("Replaces the song's audio");
+    expect(master.lines).toContainEqual({ label: "Song", value: "sng_1" });
+
+    const del = describeAction(z, "delete_song", { song_id: "sng_1" });
+    expect(del.lines).toContainEqual({ label: "Cost", value: "free" });
+    expect(del.lines.find((l) => l.label === "Effect").value).toContain("Deletes");
+
+    // A tool Mozart adds later: held, and the card does not invent a price.
+    const unknown = describeAction(z, "some_new_tool", {});
+    expect(unknown.lines.find((l) => l.label === "Cost").value).toContain("not known");
   });
 });

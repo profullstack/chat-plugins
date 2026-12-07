@@ -6,6 +6,7 @@ import {
   finishAuth,
   isExpired,
   listTools,
+  clientMetadataDocument,
   memoryStore,
   refresh,
   resetSessions,
@@ -127,5 +128,62 @@ describe("oauth + tools", () => {
     await expect(
       safeFetch(`${open.origin}/redirect-away`, { method: "POST", headers: { authorization: "Bearer secret" } }, NET),
     ).rejects.toMatchObject({ code: "cross_origin_redirect" });
+  });
+});
+
+describe("client ID metadata document", () => {
+  const url = "https://app.example/oauth/client.json";
+  const redirectUri = "https://app.example/api/v1/plugins/callback";
+
+  test("the document names the app and keeps redirects on its own host", () => {
+    const doc = clientMetadataDocument({ url, redirectUris: [redirectUri], clientName: "Test", clientUri: "https://app.example" });
+    expect(doc).toEqual({
+      client_id: url,
+      client_name: "Test",
+      client_uri: "https://app.example",
+      redirect_uris: [redirectUri],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    });
+    expect(() => clientMetadataDocument({ url, redirectUris: ["https://other.example/cb"] })).toThrow();
+    expect(() => clientMetadataDocument({ url: "http://app.example/c.json", redirectUris: [redirectUri] })).toThrow();
+    expect(() => clientMetadataDocument({ url: "https://app.example/", redirectUris: [redirectUri] })).toThrow();
+  });
+
+  test("a server that refuses the registration but reads documents signs in with the document URL", async () => {
+    const doc = clientMetadataDocument({ url, redirectUris: [redirectUri], clientName: "Test" });
+    const strict = startFakeServer({ documentOnly: true, clientDocuments: { [url]: doc } });
+    try {
+      const server = await discover(strict.url, NET);
+      expect(server.auth.client_id_metadata_document_supported).toBe(true);
+
+      // Without a document the refusal is the answer.
+      await expect(startAuth({ server, redirectUri, clientName: "Test", store: memoryStore(), ...NET })).rejects.toMatchObject({ code: "http_error", status: 400 });
+
+      const store = memoryStore();
+      const { authorizeUrl, pending } = await startAuth({ server, redirectUri, clientName: "Test", clientMetadataUrl: url, store, ...NET });
+      expect(new URL(authorizeUrl).searchParams.get("client_id")).toBe(url);
+      expect(pending.client_id).toBe(url);
+
+      // Remembered: the next sign-in does not try the registration again.
+      const before = strict.state.refusedRegistrations;
+      await startAuth({ server, redirectUri, clientName: "Test", clientMetadataUrl: url, store, ...NET });
+      expect(strict.state.refusedRegistrations).toBe(before);
+
+      const res = await fetch(authorizeUrl, { redirect: "manual" });
+      const back = new URL(res.headers.get("location"));
+      const tokens = await finishAuth({ pending, code: back.searchParams.get("code"), state: back.searchParams.get("state"), redirectUri, ...NET });
+      expect(tokens.client_id).toBe(url);
+      expect((await listTools({ url: strict.url, token: tokens.access_token }, NET)).length).toBeGreaterThan(0);
+    } finally {
+      strict.stop();
+    }
+  });
+
+  test("a server that registers the app keeps using the registration", async () => {
+    const server = await discover(fake.url, NET);
+    const { pending } = await startAuth({ server, redirectUri, clientName: "Test", clientMetadataUrl: url, store: memoryStore(), ...NET });
+    expect(pending.client_id).toStartWith("client-");
   });
 });
