@@ -60,6 +60,8 @@ export interface AuthInfo {
   token_endpoint: string;
   registration_endpoint?: string;
   scopes?: string[];
+  /** The sign-in server reads client ID metadata documents (see StartAuthOptions.clientMetadataUrl). */
+  client_id_metadata_document_supported?: boolean;
   /** RFC 8707 resource indicator sent on authorize and token requests. */
   resource?: string;
   /** false when the server answers without sign-in but offers it (more tools when signed in). */
@@ -134,6 +136,22 @@ export interface StartAuthOptions extends NetOptions {
   logoUri?: string;
   /** Pre-registered client id, used when the server has no registration endpoint. */
   clientId?: string;
+  /**
+   * The https URL where the app serves clientMetadataDocument(). Used as the client_id when the
+   * sign-in server reads such documents and has no registration endpoint or refuses the registration.
+   */
+  clientMetadataUrl?: string;
+}
+export interface ClientMetadataDocument {
+  client_id: string;
+  client_name: string;
+  client_uri?: string;
+  logo_uri?: string;
+  redirect_uris: string[];
+  grant_types: string[];
+  response_types: string[];
+  token_endpoint_auth_method: "none";
+  scope?: string;
 }
 
 export interface FinishAuthOptions extends NetOptions {
@@ -254,6 +272,7 @@ export const CATALOG: readonly CatalogEntry[];
 
 export function discover(url: string, opts?: NetOptions): Promise<DiscoveredServer>;
 export function startAuth(opts: StartAuthOptions): Promise<{ authorizeUrl: string; pending: PendingAuth }>;
+export function clientMetadataDocument(o: { url: string; redirectUris: string[]; clientName?: string; clientUri?: string; logoUri?: string; scope?: string }): ClientMetadataDocument;
 export function finishAuth(opts: FinishAuthOptions): Promise<Tokens>;
 export function refresh(tokens: Tokens, opts?: NetOptions): Promise<Tokens>;
 export function ensureFresh(tokens: Tokens, opts?: NetOptions): Promise<{ tokens: Tokens; refreshed: boolean }>;
@@ -322,7 +341,7 @@ export function authServerCandidates(issuer: string): string[];
 
 // ── money plugins (src/money.js) ────────────────────────────────────────────
 
-export type MoneyKind = "banking" | "crypto" | "trading";
+export type MoneyKind = "banking" | "crypto" | "trading" | "credits";
 export type TradingMode = "paper" | "live";
 export interface PluginPolicy {
   slug: string;

@@ -13,6 +13,7 @@ export {
 export { discover, parseWwwAuthenticate, protectedResourceCandidates, authServerCandidates } from "./discover.js";
 export {
   startAuth,
+  clientMetadataDocument,
   finishAuth,
   refresh,
   ensureFresh,

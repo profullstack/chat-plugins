@@ -209,7 +209,10 @@ describe("catalog + ssrf helpers", () => {
     expect(cwz.default).toBe(true);
     expect(cwz.auth).toBeUndefined(); // sign-in on first use, never a shared account
     const c = makeCatalog([{ slug: "mine", name: "Mine", url: "https://mine.example/mcp" }, { slug: "threatcrush", name: "x", url: "" }]);
-    expect(c.map((e) => e.slug)).toEqual(["c0mpute", "cheapestwayz", "mine"]);
+    expect(c.map((e) => e.slug)).toEqual(["c0mpute", "cheapestwayz", "mozart", "mine"]);
+    const mozart = CATALOG.find((e) => e.slug === "mozart");
+    expect(mozart.url).toBe("https://api.mozartai.com/mcp");
+    expect(mozart.default).toBeUndefined(); // listed, never on until the person adds it
   });
   test("resolvePluginInput", () => {
     expect(resolvePluginInput("c0mpute")).toMatchObject({ slug: "c0mpute", url: "https://c0mpute.com/api/mcp" });

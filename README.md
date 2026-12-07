@@ -90,7 +90,7 @@ Tool results keep the full text for the UI (`text`) and a ~16 KB cut for the mod
 
 ## Catalog
 
-`CATALOG` ships c0mpute hosting, ThreatCrush and CheapestWayz (on by default: `default: true`, sign-in on first use). `makeCatalog(extra, { replace })` merges your
+`CATALOG` ships c0mpute hosting, ThreatCrush, CheapestWayz (on by default: `default: true`, sign-in on first use) and Mozart (AI music; listed, off until added). `makeCatalog(extra, { replace })` merges your
 own entries (an entry with an empty `url` removes a built-in one).
 
 ## Server-side safety
@@ -125,6 +125,26 @@ const tools = applyPolicy(policy, await listTools(plugin), plugin.tradingMode ??
 moomoo in paper mode offers reads plus `sim_trade_*` orders only; live order
 tools appear only in `"live"` mode, and still ask. `redactLog()` masks tokens,
 long digit runs and amounts before anything reaches a log.
+
+## Credits plugins (0.5.0)
+
+Mozart (`https://api.mozartai.com/mcp`, AI music) is in `CATALOG`, not a
+default. Its MCP server signs in with OAuth only (dynamic registration + PKCE;
+it refuses API keys, which work only on its REST API), so each person connects
+their own Mozart account. `POLICIES.mozart` (`kind: "credits"`) lets the reads
+run alone (`list_songs`, `get_song`, `get_job`, `get_credit_balance`,
+`estimate_cost`, `write_lyrics`, ...) and holds every tool that spends Mozart
+credits or changes the library (`create_song`, `master_song`, `delete_song`,
+..., and any name not on the list). `describeAction()` for it returns the cost
+from Mozart's price list, what the call overwrites or deletes, and the prompt.
+
+Mozart registers only loopback and a few known redirect hosts, so a hosted app
+signs in through a **client ID metadata document** instead: serve
+`clientMetadataDocument({ url, redirectUris, clientName, clientUri })` as JSON
+at `url` (same host as the redirect), and pass `clientMetadataUrl: url` to
+`startAuth`. It is used only when the sign-in server advertises
+`client_id_metadata_document_supported` and has no registration endpoint or
+refuses the registration; every server that registers the app is unchanged.
 
 ## Docs plugins (0.3.0)
 

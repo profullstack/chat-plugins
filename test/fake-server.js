@@ -11,7 +11,7 @@ export const TOOLS = [
   { name: "sse_echo", description: "Echo, answered over SSE", inputSchema: { type: "object", properties: { text: { type: "string" } } }, annotations: { readOnlyHint: true } },
 ];
 
-/** @param {{ auth?: boolean }} opts */
+/** @param {{ auth?: boolean, documentOnly?: boolean, clientDocuments?: Record<string, any> }} opts */
 export function startFakeServer(opts = {}) {
   const auth = opts.auth !== false;
   const state = { registrations: 0, clients: new Map(), codes: new Map(), tokens: new Set(), refreshTokens: new Set(), sessions: new Set(), calls: [] };
@@ -35,6 +35,7 @@ export function startFakeServer(opts = {}) {
           token_endpoint: `${origin}/token`,
           registration_endpoint: `${origin}/register`,
           code_challenge_methods_supported: ["S256"],
+          ...(opts.documentOnly ? { client_id_metadata_document_supported: true } : {}),
         });
       }
       if (p === "/.well-known/oauth-protected-resource") {
@@ -43,6 +44,10 @@ export function startFakeServer(opts = {}) {
       }
       if (p === "/register" && req.method === "POST") {
         const body = await req.json();
+        if (opts.documentOnly) {
+          state.refusedRegistrations = (state.refusedRegistrations || 0) + 1;
+          return json({ error: "invalid_redirect_uri", error_description: `redirect URI not accepted: ${body.redirect_uris?.[0]}` }, 400);
+        }
         if (body.token_endpoint_auth_method !== "none") return json({ error: "invalid_client_metadata" }, 400);
         state.registrations++;
         const id = `client-${state.registrations}`;
@@ -51,7 +56,9 @@ export function startFakeServer(opts = {}) {
       }
       if (p === "/authorize") {
         const q = url.searchParams;
-        const client = state.clients.get(q.get("client_id"));
+        // A URL client_id is a metadata document; its redirects must be on the document's host.
+        const doc = opts.clientDocuments?.[q.get("client_id")];
+        const client = doc && doc.client_id === q.get("client_id") && doc.redirect_uris.every((r) => new URL(r).host === new URL(doc.client_id).host) ? doc : state.clients.get(q.get("client_id"));
         if (!client || !client.redirect_uris.includes(q.get("redirect_uri"))) return json({ error: "bad client" }, 400);
         if (q.get("code_challenge_method") !== "S256") return json({ error: "pkce" }, 400);
         const code = b64url(randomBytes(16));

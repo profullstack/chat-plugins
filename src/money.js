@@ -218,6 +218,46 @@ const MOOMOO_READ = new Set([
   "quote_ipo_list_sg",
   "quote_ipo_list_my"
 ]);
+// Mozart (AI music): what reads or prices without spending credits or changing the library.
+// Everything else (create_song, create_cover, inpaint_song, create_stem, separate_stems,
+// audio_to_midi, master_song, create_cover_art, create_upload_link, update_song, delete_song,
+// cancel_job, and any name added later) is held for an approval.
+const MOZART_READ = new Set([
+  "whoami",
+  "get_limits",
+  "list_models",
+  "get_credit_balance",
+  "estimate_cost",
+  "list_songs",
+  "get_song",
+  "get_waveform",
+  "get_download_link",
+  "get_job",
+  "write_lyrics"
+]);
+// Mozart's published price list (mozartai.com/developers/pricing), shown on the approval card.
+// It can change: the card says so and points at estimate_cost for the exact figure.
+const MOZART_COST = {
+  create_song: "25 credits (makes 2 songs)",
+  create_cover: "27 credits (makes 2 covers)",
+  inpaint_song: "33 credits a minute of the source song",
+  create_stem: "33 credits a minute of the loop",
+  separate_stems: "23 credits per started minute of the song",
+  audio_to_midi: "16 credits per track",
+  master_song: "725 credits per song",
+  create_cover_art: "free",
+  create_upload_link: "free",
+  update_song: "free",
+  delete_song: "free",
+  cancel_job: "free"
+};
+const MOZART_EFFECT = {
+  master_song: "Replaces the song's audio with the master. Download the original first if you want to keep it.",
+  delete_song: "Deletes the song from your Mozart library.",
+  update_song: "Renames the song or changes who can see it.",
+  create_cover_art: "Replaces the song's cover art.",
+  create_upload_link: "Brings an audio file into your Mozart account."
+};
 const MOOMOO_PAPER_WRITES = new Set(["sim_trade_input_order", "sim_trade_modify_order", "sim_trade_cancel_order"]);
 export const POLICIES = {
   mercury: {
@@ -227,7 +267,8 @@ export const POLICIES = {
     scopes: ["read", "offline_access", "transactions:request", "transfers:request"]
   },
   coinpay: { slug: "coinpay", kind: "crypto", readOnly: COINPAY_READ },
-  moomoo: { slug: "moomoo", kind: "trading", readOnly: MOOMOO_READ, paperWrites: MOOMOO_PAPER_WRITES }
+  moomoo: { slug: "moomoo", kind: "trading", readOnly: MOOMOO_READ, paperWrites: MOOMOO_PAPER_WRITES },
+  mozart: { slug: "mozart", kind: "credits", readOnly: MOZART_READ }
 };
 function parse(u) {
   try {
@@ -247,6 +288,8 @@ export function policyFor(url) {
     return POLICIES.moomoo;
   if (host === "coinpayportal.com" || host === "www.coinpayportal.com")
     return POLICIES.coinpay;
+  if (host === "api.mozartai.com")
+    return POLICIES.mozart;
   return null;
 }
 export function needsConfirmation(policy, tool) {
@@ -454,10 +497,36 @@ function moneySummary(kind, tool, args) {
     note: kind === "banking" ? "Mercury payment and transfer requests still need an approver in Mercury." : MODEL_CAN_BE_WRONG
   };
 }
+// A plugin that spends the person's own prepaid credits with the provider (Mozart): what the
+// call costs on the provider's price list, what it overwrites or deletes, and what it was asked.
+function creditsSummary(tool, args) {
+  const lines = [];
+  const add = (label, value) => {
+    if (value)
+      lines.push({ label, value: value.length > 300 ? `${value.slice(0, 299)}…` : value });
+  };
+  const cost = MOZART_COST[tool];
+  add("Cost", cost ? (cost === "free" ? "free" : `${cost}, from your Mozart balance`) : "not known for this tool: check Mozart's price list");
+  add("Effect", MOZART_EFFECT[tool] ?? "");
+  add("Song", pick(args, ["song_id", "songId", "source_song_id", "upload_id", "audio_url"]));
+  add("Job", pick(args, ["job_id", "jobId"]));
+  add("Title", pick(args, ["title", "name"]));
+  add("Prompt", pick(args, ["prompt", "description", "style", "tags"]));
+  add("Lyrics", pick(args, ["lyrics"]));
+  add("Model", pick(args, ["model"]));
+  add("Visibility", pick(args, ["visibility", "is_public", "public"]));
+  return {
+    title: humanTool(tool),
+    lines,
+    note: cost && cost !== "free" ? `Mozart's listed price; it can change, and estimate_cost gives the exact figure. ${MODEL_CAN_BE_WRONG}` : MODEL_CAN_BE_WRONG
+  };
+}
 export function describeAction(policy, tool, args) {
   if (!policy)
     return null;
   const a = args && typeof args === "object" ? args : {};
+  if (policy.kind === "credits")
+    return creditsSummary(tool, a);
   return policy.kind === "trading" ? tradingSummary(tool, a) : moneySummary(policy.kind, tool, a);
 }
 export function redactLog(v) {
